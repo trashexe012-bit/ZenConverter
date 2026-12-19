@@ -14,6 +14,19 @@ on:
       - "gradle.properties"
       - "scripts/check_translations.py"
       - ".github/workflows/rife-debug-apk.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "app/**"
+      - "native/ncnn-jni/**"
+      - "gradle/**"
+      - "gradlew"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - "scripts/check_translations.py"
+      - ".github/workflows/rife-debug-apk.yml"
   workflow_dispatch:
 
 permissions:
