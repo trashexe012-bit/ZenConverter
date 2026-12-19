@@ -458,6 +458,11 @@ Java_org_zenconverter_app_model_NcnnNative_nativeRifeInterpolate(
     jobject cancelCheck
 ) {
     std::lock_guard<std::mutex> lock(g_rife_mutex);
+    if (srcBitmap0 == nullptr || srcBitmap1 == nullptr || dstBitmap == nullptr ||
+        paramPath == nullptr || binPath == nullptr) {
+        LOGE("Invalid arguments passed to nativeRifeInterpolate");
+        return -1;
+    }
     if (g_rife_net == nullptr) {
         if (paramPath == nullptr || binPath == nullptr) {
             LOGE("RIFE model not initialized");
@@ -530,17 +535,26 @@ Java_org_zenconverter_app_model_NcnnNative_nativeRifeInterpolate(
         return -1;
     }
 
-    // Adaptive scale for 1080p and UHD to minimize memory pressure and boost FPS
-    float scale = 1.0f;
-    if (std::max(w, h) > 720) {
-        scale = 0.5f;
-    }
+    // Preserve native detail up to 1920 pixels on the long side. Only larger
+    // inputs are reduced, avoiding the previous quality loss on ordinary 1080p.
+    constexpr int kMaxInferenceSide = 1920;
+    const int maxInputSide = std::max(w, h);
+    const float scale = maxInputSide > kMaxInferenceSide
+        ? static_cast<float>(kMaxInferenceSide) / static_cast<float>(maxInputSide)
+        : 1.0f;
 
     int inW = (int(w * scale) + 31) / 32 * 32;
     int inH = (int(h * scale) + 31) / 32 * 32;
 
     ncnn::Mat in0(inW, inH, 3);
     ncnn::Mat in1(inW, inH, 3);
+    if (in0.empty() || in1.empty()) {
+        LOGE("Could not allocate RIFE input tensors (%dx%d)", inW, inH);
+        AndroidBitmap_unlockPixels(env, dstBitmap);
+        AndroidBitmap_unlockPixels(env, srcBitmap1);
+        AndroidBitmap_unlockPixels(env, srcBitmap0);
+        return -4;
+    }
     const float inv255 = 1.0f / 255.0f;
 
     float x_scale = (float)w / (float)inW;
@@ -597,6 +611,35 @@ Java_org_zenconverter_app_model_NcnnNative_nativeRifeInterpolate(
         }
     }
 
+    jclass cancelClass = nullptr;
+    jmethodID midIsCancelled = nullptr;
+    if (cancelCheck != nullptr) {
+        cancelClass = env->GetObjectClass(cancelCheck);
+        if (cancelClass != nullptr) {
+            midIsCancelled = env->GetMethodID(cancelClass, "isCancelled", "()Z");
+            if (midIsCancelled == nullptr && env->ExceptionCheck()) {
+                env->ExceptionClear();
+            }
+        }
+    }
+    auto cancellationRequested = [&]() -> bool {
+        if (cancelCheck == nullptr || cancelClass == nullptr || midIsCancelled == nullptr) {
+            return false;
+        }
+        jboolean cancelled = env->CallBooleanMethod(cancelCheck, midIsCancelled);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            return true;
+        }
+        return cancelled == JNI_TRUE;
+    };
+    if (cancellationRequested()) {
+        AndroidBitmap_unlockPixels(env, dstBitmap);
+        AndroidBitmap_unlockPixels(env, srcBitmap1);
+        AndroidBitmap_unlockPixels(env, srcBitmap0);
+        return -2;
+    }
+
     ncnn::Extractor ex = g_rife_net->create_extractor();
     ex.set_light_mode(true);
     ex.input("in0", in0);
@@ -616,76 +659,64 @@ Java_org_zenconverter_app_model_NcnnNative_nativeRifeInterpolate(
     }
     ex.clear();
 
-    bool hasValidOutput = (extractRet == 0 && !outMat.empty());
-    int outW = outMat.w;
-    int outH = outMat.h;
-
-    double sumVal = 0.0;
-    if (hasValidOutput) {
-        float out_x_scale = (float)outW / (float)w;
-        float out_y_scale = (float)outH / (float)h;
-
-        const float* out_r = outMat.channel(0);
-        const float* out_g = outMat.channel(1);
-        const float* out_b = outMat.channel(2);
-
-        for (int y = 0; y < h; y++) {
-            float sy = ((float)y + 0.5f) * out_y_scale - 0.5f;
-            sy = std::max(0.0f, std::min((float)(outH - 1), sy));
-            int y0 = (int)sy;
-            int y1 = std::min(outH - 1, y0 + 1);
-            float wy1 = sy - (float)y0;
-            float wy0 = 1.0f - wy1;
-
-            uint8_t* dstRow = (uint8_t*)pixDst + y * dstInfo.stride;
-
-            for (int x = 0; x < w; x++) {
-                float sx = ((float)x + 0.5f) * out_x_scale - 0.5f;
-                sx = std::max(0.0f, std::min((float)(outW - 1), sx));
-                int x0 = (int)sx;
-                int x1 = std::min(outW - 1, x0 + 1);
-                float wx1 = sx - (float)x0;
-                float wx0 = 1.0f - wx1;
-
-                float r = wy0 * (wx0 * out_r[y0 * outW + x0] + wx1 * out_r[y0 * outW + x1]) +
-                          wy1 * (wx0 * out_r[y1 * outW + x0] + wx1 * out_r[y1 * outW + x1]);
-                float g = wy0 * (wx0 * out_g[y0 * outW + x0] + wx1 * out_g[y0 * outW + x1]) +
-                          wy1 * (wx0 * out_g[y1 * outW + x0] + wx1 * out_g[y1 * outW + x1]);
-                float b = wy0 * (wx0 * out_b[y0 * outW + x0] + wx1 * out_b[y0 * outW + x1]) +
-                          wy1 * (wx0 * out_b[y1 * outW + x0] + wx1 * out_b[y1 * outW + x1]);
-
-                float rv = r * 255.0f + 0.5f;
-                float gv = g * 255.0f + 0.5f;
-                float bv = b * 255.0f + 0.5f;
-
-                uint8_t ru = (uint8_t)std::min(std::max(rv, 0.0f), 255.0f);
-                uint8_t gu = (uint8_t)std::min(std::max(gv, 0.0f), 255.0f);
-                uint8_t bu = (uint8_t)std::min(std::max(bv, 0.0f), 255.0f);
-
-                dstRow[x * 4 + 0] = ru;
-                dstRow[x * 4 + 1] = gu;
-                dstRow[x * 4 + 2] = bu;
-                dstRow[x * 4 + 3] = 255;
-
-                sumVal += ru + gu + bu;
-            }
-        }
+    if (cancellationRequested()) {
+        AndroidBitmap_unlockPixels(env, dstBitmap);
+        AndroidBitmap_unlockPixels(env, srcBitmap1);
+        AndroidBitmap_unlockPixels(env, srcBitmap0);
+        return -2;
+    }
+    if (extractRet != 0 || outMat.empty() || outMat.dims != 3 ||
+        outMat.c < 3 || outMat.w <= 0 || outMat.h <= 0) {
+        LOGE("RIFE inference returned an invalid tensor: ret=%d dims=%d size=%dx%d channels=%d",
+             extractRet, outMat.dims, outMat.w, outMat.h, outMat.c);
+        AndroidBitmap_unlockPixels(env, dstBitmap);
+        AndroidBitmap_unlockPixels(env, srcBitmap1);
+        AndroidBitmap_unlockPixels(env, srcBitmap0);
+        return -4;
     }
 
-    // Fallback: If output was empty or pure black while inputs are not black
-    double meanPixel = sumVal / (double)(std::max(1, w * h * 3));
-    if (!hasValidOutput || meanPixel < 0.5) {
-        LOGW("RIFE output abnormal (mean=%.2f), fallback to smooth frame blend", meanPixel);
-        for (int y = 0; y < h; y++) {
-            const uint8_t* row0 = (const uint8_t*)pix0 + y * info0.stride;
-            const uint8_t* row1 = (const uint8_t*)pix1 + y * info1.stride;
-            uint8_t* dstRow = (uint8_t*)pixDst + y * dstInfo.stride;
-            for (int x = 0; x < w; x++) {
-                dstRow[x * 4 + 0] = (uint8_t)(((int)row0[x * 4 + 0] + (int)row1[x * 4 + 0]) >> 1);
-                dstRow[x * 4 + 1] = (uint8_t)(((int)row0[x * 4 + 1] + (int)row1[x * 4 + 1]) >> 1);
-                dstRow[x * 4 + 2] = (uint8_t)(((int)row0[x * 4 + 2] + (int)row1[x * 4 + 2]) >> 1);
-                dstRow[x * 4 + 3] = 255;
-            }
+    const int outW = outMat.w;
+    const int outH = outMat.h;
+    const float out_x_scale = (float)outW / (float)w;
+    const float out_y_scale = (float)outH / (float)h;
+
+    const float* out_r = outMat.channel(0);
+    const float* out_g = outMat.channel(1);
+    const float* out_b = outMat.channel(2);
+
+    for (int y = 0; y < h; y++) {
+        float sy = ((float)y + 0.5f) * out_y_scale - 0.5f;
+        sy = std::max(0.0f, std::min((float)(outH - 1), sy));
+        int y0 = (int)sy;
+        int y1 = std::min(outH - 1, y0 + 1);
+        float wy1 = sy - (float)y0;
+        float wy0 = 1.0f - wy1;
+
+        uint8_t* dstRow = (uint8_t*)pixDst + y * dstInfo.stride;
+
+        for (int x = 0; x < w; x++) {
+            float sx = ((float)x + 0.5f) * out_x_scale - 0.5f;
+            sx = std::max(0.0f, std::min((float)(outW - 1), sx));
+            int x0 = (int)sx;
+            int x1 = std::min(outW - 1, x0 + 1);
+            float wx1 = sx - (float)x0;
+            float wx0 = 1.0f - wx1;
+
+            float r = wy0 * (wx0 * out_r[y0 * outW + x0] + wx1 * out_r[y0 * outW + x1]) +
+                      wy1 * (wx0 * out_r[y1 * outW + x0] + wx1 * out_r[y1 * outW + x1]);
+            float g = wy0 * (wx0 * out_g[y0 * outW + x0] + wx1 * out_g[y0 * outW + x1]) +
+                      wy1 * (wx0 * out_g[y1 * outW + x0] + wx1 * out_g[y1 * outW + x1]);
+            float b = wy0 * (wx0 * out_b[y0 * outW + x0] + wx1 * out_b[y0 * outW + x1]) +
+                      wy1 * (wx0 * out_b[y1 * outW + x0] + wx1 * out_b[y1 * outW + x1]);
+
+            const float rv = r * 255.0f + 0.5f;
+            const float gv = g * 255.0f + 0.5f;
+            const float bv = b * 255.0f + 0.5f;
+
+            dstRow[x * 4 + 0] = (uint8_t)std::min(std::max(rv, 0.0f), 255.0f);
+            dstRow[x * 4 + 1] = (uint8_t)std::min(std::max(gv, 0.0f), 255.0f);
+            dstRow[x * 4 + 2] = (uint8_t)std::min(std::max(bv, 0.0f), 255.0f);
+            dstRow[x * 4 + 3] = 255;
         }
     }
 
