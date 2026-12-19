@@ -4394,7 +4394,8 @@ class ConversionService : Service() {
 
         try {
             val probeFps = probeVideoFrameRate(input.inputUri, input.inputInfo?.frameRate)
-            val targetFps = (probeFps * 2.0f).coerceIn(24.0f, 120.0f)
+            // Keep the source duration intact for low-frame-rate clips too.
+            val targetFps = (probeFps * 2.0f).coerceIn(1.0f, 120.0f)
 
             val hasAudio = probeHasAudio(input.inputUri)
             if (hasAudio) {
@@ -4491,7 +4492,13 @@ class ConversionService : Service() {
             val totalInFrames = inFrames.size
             var outFrameIdx = 1
 
-            RifeInterpolator.initSession(paramPath, binPath)
+            if (!RifeInterpolator.initSession(paramPath, binPath)) {
+                return@withContext FfmpegRunResult(
+                    success = false,
+                    cancelled = false,
+                    message = localizedText(R.string.message_ncnn_rife_inference_failed_with_error_code_1_s, -3)
+                )
+            }
             try {
                 for (i in 0 until totalInFrames) {
                     if (ConversionTaskStore.isCancelled()) {
