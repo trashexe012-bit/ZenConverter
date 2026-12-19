@@ -22,7 +22,11 @@ object RifeInterpolator {
         if (!NcnnNative.ensureLoaded()) return false
         val gpuCount = NcnnNative.getGpuCount()
         val gpuIndex = if (gpuCount > 0) 0 else -1
-        return NcnnNative.nativeRifeInit(paramPath, binPath, gpuIndex) == 0
+        val result = NcnnNative.nativeRifeInit(paramPath, binPath, gpuIndex)
+        if (result != 0) {
+            Log.e(TAG, "RIFE session initialization failed with native error $result")
+        }
+        return result == 0
     }
 
     /**
