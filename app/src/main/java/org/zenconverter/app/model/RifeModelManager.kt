@@ -76,8 +76,10 @@ object RifeModelManager {
     fun isDownloaded(context: Context, spec: RifeModelSpec = MODEL_RIFE): Boolean {
         val p = paramFile(context, spec)
         val b = binFile(context, spec)
-        return p.isFile && p.length() > 0L &&
-               b.isFile && b.length() > 0L
+        val paramSizeMatches = spec.paramFile.sizeBytes <= 0L || p.length() == spec.paramFile.sizeBytes
+        val binSizeMatches = spec.binFile.sizeBytes <= 0L || b.length() == spec.binFile.sizeBytes
+        return p.isFile && p.length() > 0L && paramSizeMatches &&
+               b.isFile && b.length() > 0L && binSizeMatches
     }
 
     suspend fun download(
@@ -155,14 +157,24 @@ object RifeModelManager {
             connection.disconnect()
         }
 
-        if (entry.sha256.isNotBlank()) {
-            val actualSha256 = digest.digest().toHexString()
-            if (!actualSha256.equals(entry.sha256, ignoreCase = true)) {
-                if (entry.sizeBytes > 0 && tempFile.length() != entry.sizeBytes) {
-                    tempFile.delete()
-                    throw LocalizedFailure(localizedText(R.string.message_downloaded_1_s_checksum_mismatch_expected_2_s_got_3_s, entry.fileName, entry.sha256, actualSha256))
-                }
-            }
+        val actualSha256 = digest.digest().toHexString()
+        if (entry.sizeBytes > 0L && tempFile.length() != entry.sizeBytes) {
+            val actualSize = tempFile.length()
+            tempFile.delete()
+            throw IOException(
+                "Unexpected size for ${entry.fileName}: expected ${entry.sizeBytes} bytes, received ${actualSize} bytes."
+            )
+        }
+        if (entry.sha256.isNotBlank() && !actualSha256.equals(entry.sha256, ignoreCase = true)) {
+            tempFile.delete()
+            throw LocalizedFailure(
+                localizedText(
+                    R.string.message_downloaded_1_s_checksum_mismatch_expected_2_s_got_3_s,
+                    entry.fileName,
+                    entry.sha256,
+                    actualSha256
+                )
+            )
         }
 
         if (targetFile.exists() && !targetFile.delete()) {

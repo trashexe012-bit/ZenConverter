@@ -627,7 +627,7 @@
     <string name="ui_remove_merge_group">Remove merge</string>
     <string name="ui_render_quality">Render quality</string>
     <string name="ui_resolution">Resolution</string>
-    <string name="ui_rife_model_purpose">Deep-learning optical flow frame interpolator (2× FPS enhancement, Experimental)</string>
+    <string name="ui_rife_model_purpose">RIFE v4.6 AI interpolation (2× FPS). Uses Vulkan when available; inputs above 1920 px are reduced before inference.</string>
     <string name="ui_sample_rate">Sample rate</string>
     <string name="ui_selected_suffix">selected</string>
     <string name="ui_share_output">Share output</string>

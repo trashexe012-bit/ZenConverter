@@ -610,7 +610,7 @@
     <string name="ui_remove_merge_group">移除合併</string>
     <string name="ui_render_quality">渲染品質</string>
     <string name="ui_resolution">解析度</string>
-    <string name="ui_rife_model_purpose">深度學習光流補幀（2× 幀率翻倍，提升運動流暢度，實驗性）</string>
+    <string name="ui_rife_model_purpose">RIFE v4.6 AI 補幀（影格率提升至 2 倍）。支援時使用 Vulkan；長邊超過 1920 像素的畫面會先縮小再推論。</string>
     <string name="ui_sample_rate">取樣率</string>
     <string name="ui_selected_suffix">個已選</string>
     <string name="ui_share_output">分享輸出</string>
