@@ -621,7 +621,7 @@
     <string name="ui_remove_merge_group">Retirer la fusion</string>
     <string name="ui_render_quality">Qualité du rendu</string>
     <string name="ui_resolution">Résolution</string>
-    <string name="ui_rife_model_purpose">Interpolateur d\'images par flux optique basé sur l\'apprentissage profond (2× amélioration des IPS, fonctionnalité expérimentale)</string>
+    <string name="ui_rife_model_purpose">Interpolation IA RIFE v4.6 (IPS ×2). Utilise Vulkan si disponible ; les images dépassant 1920 px sont réduites avant l'inférence.</string>
     <string name="ui_sample_rate">Fréquence d\'échantillonnage</string>
     <string name="ui_selected_suffix">sélectionné</string>
     <string name="ui_share_output">Partager le résultat</string>
